@@ -2,6 +2,7 @@
 from contextlib import ExitStack
 from datetime import datetime, timezone
 import re
+from unicodedata import normalize
 
 from briefing import SENT_LIMIT, _CODE, distinct_sent
 from cleanup import ACCOUNT
@@ -9,7 +10,7 @@ from deadlines import deadline_hints, without_quotes
 from mail_inventory import MIME_ERRORS, snapshot
 from messages import _body_parts, parse_message_ref
 from replies import ADDRESS
-from search import fold_polish, header_filter
+from search import fold_polish, header_filter, name_matches
 
 _ASK = re.compile(r"\b(?:prosz[eę]|prosimy|potwierd[zź]|odpowiedz|podpisz|zaplac|zapłać|"
                   r"wyślij|prześlij|uzupełnij|wypełnij|zadzwoń|dostarcz|daj znać|"
@@ -89,11 +90,41 @@ def tasks(refs):
                           note="Sugestie z bieżącej treści wskazanych maili. Nie utworzono zadań ani wydarzeń.")
 
 
+def _contact_rows(boxes, match, query, exact):
+    """Rozpoznaj adres w nagłówkach, zanim odczytana zostanie treść pierwszego maila."""
+    candidates = set()
+    rows_by_address = {}
+    for box in boxes:
+        for row in box.records:
+            item = row.letter
+            if not item.author or item.bulk or not match(row.header):
+                continue
+            if box.sent:
+                if item.has_copy_recipients or len(item.recipients) != 1 or item.author == item.recipients[0]:
+                    continue
+                address, label = item.recipients[0], item.recipient_name
+            else:
+                address, label = item.author, item.author_name
+            if exact:
+                if address != query:
+                    continue
+            elif len(address) <= 254 and ADDRESS.fullmatch(address):
+                local_name = address.partition("@")[0].partition("+")[0]
+                if ("@" not in label and name_matches(query, label)) or name_matches(query, local_name):
+                    candidates.add(address)
+            rows_by_address.setdefault(address, []).append((box, row))
+    return rows_by_address, sorted(candidates)
+
+
 def correspondence(contact, subject="", date_from=None, date_to=None, scan=100, limit=12,
                    include_sent=True):
-    contact = contact.strip().casefold()
-    if not ADDRESS.fullmatch(contact) or len(contact) > 254:
-        raise ValueError("Podaj dokładny adres jednej osoby.")
+    query = normalize("NFC", contact.strip())
+    exact = bool(ADDRESS.fullmatch(query))
+    if not 2 <= len(query) <= 254 or not (exact or re.fullmatch(
+            r"[^\W\d_]+(?:[ '’.-]+[^\W\d_]+)*\.?", query)):
+        raise ValueError("Podaj imię, nazwisko lub pełny adres e-mail jednej osoby.")
+    if exact:
+        query = query.casefold()
     match = header_filter(subject, "", date_from, date_to, fold=fold_polish) if (
         subject or date_from is not None or date_to is not None) else lambda _: True
     with ExitStack() as stack:
@@ -108,21 +139,24 @@ def correspondence(contact, subject="", date_from=None, date_to=None, scan=100, 
                 boxes.append(sent)
             except (OSError, RuntimeError, ValueError):
                 warnings.append("Nie potwierdzono Wysłanych. Podsumowanie obejmuje tylko Odebrane.")
+        groups, candidates = _contact_rows(boxes, match, query, exact)
+        resolved = query if exact else None
+        if not exact and len(candidates) == 1:
+            resolved = candidates[0]
+        result = dict(account=ACCOUNT, contact=resolved, scanned_inbox=inbox.scanned,
+                      scanned_sent=boxes[1].scanned if len(boxes) > 1 else 0, warnings=warnings,
+                      skipped={("sent" if b.sent else "inbox"): b.skipped for b in boxes})
+        if resolved is None:
+            return dict(result, status="choose_contact" if candidates else "not_found",
+                        contact_query=query, candidate_count=len(candidates), candidates=candidates[:10],
+                        matched=0, timeline=[], note="Wybierz adres lub doprecyzuj nazwisko." if candidates
+                        else "W podanym zakresie nie znaleziono osoby o tej nazwie.")
         rows = []
-        for box in boxes:
-            for row in box.records:
-                item = row.letter
-                if box.sent:
-                    if item.recipients != (contact,) or not item.author or item.author == contact:
-                        continue
-                elif item.author != contact:
-                    continue
-                if item.bulk or not match(row.header):
-                    continue
-                if box.counts[row.header.fingerprint] != 1:
-                    box.skipped["ambiguous"] += 1
-                    continue
+        for box, row in groups.get(resolved, ()):
+            if box.counts[row.header.fingerprint] == 1:
                 rows.append((box, row))
+            else:
+                box.skipped["ambiguous"] += 1
         oldest = datetime.min.replace(tzinfo=timezone.utc)
         rows.sort(key=lambda x: x[1].header.sent or oldest, reverse=True)
         timeline = []
@@ -135,10 +169,8 @@ def correspondence(contact, subject="", date_from=None, date_to=None, scan=100, 
             timeline.append(dict(direction="outgoing" if box.sent else "incoming",
                                  source=box.metadata(row), highlights=highlights,
                                  more_points=len(important) > len(highlights)))
-        return dict(account=ACCOUNT, contact=contact, matched=len(rows), timeline=timeline,
-                    scanned_inbox=inbox.scanned, scanned_sent=boxes[1].scanned if len(boxes)>1 else 0,
-                    skipped={("sent" if b.sent else "inbox"):dict(b.skipped) for b in boxes},
-                    warnings=warnings, note="Wybrane fragmenty bez typowych cytatów. "
+        return dict(result, status="ok" if rows else "not_found", matched=len(rows), timeline=timeline,
+                    note="Wybrane fragmenty bez typowych cytatów. "
                     "Różne wątki tej samej osoby mogą dotyczyć odrębnych spraw.")
 
 

@@ -44,18 +44,20 @@ class Letter:
     parent: str
     bulk: bool
     automatic: bool
+    author_name: str = ""
+    recipient_name: str = ""
+    has_copy_recipients: bool = False
 
 
-def _addresses(msg, key):
+def _mailboxes(msg, key):
     fields = msg.get_all(key, [])
     if len(fields) != 1 or fields[0].defects:
         return ()
-    return tuple(a.addr_spec.casefold() for a in fields[0].addresses if a.username and a.domain)
+    return tuple(a for a in fields[0].addresses if a.username and a.domain)
 
 
-def _one(msg, key):
-    values = _addresses(msg, key)
-    return values[0] if len(values) == 1 else ""
+def _single_address(mailboxes):
+    return mailboxes[0].addr_spec.casefold() if len(mailboxes) == 1 else ""
 
 
 def parse_letter(block, position):
@@ -69,7 +71,8 @@ def parse_letter(block, position):
     ids = _ID.findall(str(msg.get(field, "")))
     parent = ids[-1] if (ids and len(msg.get_all(field)) == 1
                          and (field == "References" or len(ids) == 1)) else ""
-    author = _one(msg, "From")
+    senders, recipients = _mailboxes(msg, "From"), _mailboxes(msg, "To")
+    author = _single_address(senders)
     bulk = ("List-ID" in msg or "List-Unsubscribe" in msg or
             (author == "newsletter@social.example.invalid" and not parent and "?" in header.subject) or
             str(msg.get("Precedence", "")).strip().lower() in {"bulk", "list", "junk"})
@@ -77,8 +80,11 @@ def parse_letter(block, position):
                  or str(msg.get("Auto-Submitted", "no")).strip().lower() != "no"
                  or "X-Autoreply" in msg or "X-Autorespond" in msg
                  or bool(re.search(r"automatyczna odpowiedź|out of office|auto.?reply", header.subject, re.I)))
-    return Letter(header, author, _addresses(msg, "To"), _one(msg, "Reply-To"),
-                  mid, parent, bulk, automatic)
+    return Letter(header, author, tuple(a.addr_spec.casefold() for a in recipients),
+                  _single_address(_mailboxes(msg, "Reply-To")), mid, parent, bulk, automatic,
+                  senders[0].display_name if len(senders) == 1 else "",
+                  recipients[0].display_name if len(recipients) == 1 else "",
+                  any(str(value).strip() for key in ("Cc", "Bcc") for value in msg.get_all(key, [])))
 
 
 def _load(exe, sent=False):

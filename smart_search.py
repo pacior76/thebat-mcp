@@ -11,7 +11,7 @@ import re
 
 from deadlines import without_quotes
 from messages import _body_parts
-from search import WARSAW, fold_polish, mailbox_records, parse_header
+from search import WARSAW, fold_polish, mailbox_records, name_matches, parse_header
 from thebat_export import AD_SCAN_LIMIT, export_file, installed_exe
 
 ACCOUNT = "Konto Demo"
@@ -120,26 +120,7 @@ def parse_query(query: str, today: date) -> Query:
 def _sender_matches(wanted: str, raw: str) -> bool:
     if "@" in wanted:
         return wanted in {address.casefold() for _, address in getaddresses([raw])}
-    names = set(_words(fold_polish(raw)))
-    for word in _words(wanted):
-        forms = {word}
-        if word in ("prof", "profesora", "profesor"):
-            forms.update(("prof", "profesor"))
-        elif word.endswith("iej"):
-            forms.add(word[:-3] + "a")
-        elif word.endswith("ej"):
-            forms.add(word[:-2] + "a")
-        elif word.endswith("iego"):
-            forms.add(word[:-3])
-        elif word.endswith("ego"):
-            forms.add(word[:-3] + "y")
-        elif len(word) >= 3 and word.endswith("a"):
-            forms.add(word[:-1])
-        elif len(word) >= 3 and word.endswith(("y", "i")):
-            forms.add(word[:-1] + "a")
-        if not names.intersection(forms):
-            return False
-    return True
+    return name_matches(wanted, raw)
 
 
 def find_mail(query: str, scope: str = "headers", scan: int = 100, limit: int = 10) -> dict:

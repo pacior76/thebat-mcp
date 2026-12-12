@@ -134,14 +134,83 @@ class Features(Fixture, unittest.TestCase):
         self.assertNotIn("message_ref", data["timeline"][1]["source"])
 
     def test_summary_rejects_fallback_and_invalid_contact(self):
-        with self.assertRaises(ValueError):
-            correspondence("anna")
+        for invalid in ("anna@", "a@example.invalid, b@example.invalid", "*", "12", "A\nB"):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                correspondence(invalid)
         self.assertFalse(self.visits)
         self.folders["Sent"] = self.folders["Inbox"] = [mail(1)]
         self.assertTrue(correspondence(OTHER)["warnings"])
         self.visits.clear()
         self.assertEqual(correspondence(OTHER, include_sent=False)["scanned_sent"], 0)
         self.assertEqual(self.visits, [("Inbox", 100)])
+
+    def test_summary_resolves_name_and_includes_other_messages_at_same_address(self):
+        named = "Lidia Jeż <person@example.invalid>"
+        self.folders["Inbox"] = [mail(1, hours=12, contact="person@example.invalid"),
+                                 mail(2, hours=10, contact=named)]
+        self.folders["Sent"] = [mail(3, sent=True, contact="person@example.invalid")]
+        for query in ("Lidii Jeż", "jez lidia", "Lidia Jez\u0307"):
+            with self.subTest(query=query):
+                self.visits.clear()
+                data = correspondence(query)
+                self.assertEqual(data["status"], "ok")
+                self.assertEqual(data["contact"], "person@example.invalid")
+                self.assertEqual(data["matched"], 3)
+                self.assertEqual([x["direction"] for x in data["timeline"]], ["incoming", "incoming", "outgoing"])
+                self.assertEqual(self.visits, [("Inbox", 100), ("Sent", 100)])
+
+    def test_ambiguous_names_list_addresses_without_bodies_or_subjects(self):
+        self.folders["Inbox"] = [mail(1, "PRIVATE_SUBJECT", contact="Jan Nowak <b@example.invalid>"),
+                                 mail(2, "PRIVATE_SUBJECT", contact="Jan Nowak <a@example.invalid>")]
+        self.folders["Sent"] = [mail(3, sent=True, contact="Jan Nowak <a@example.invalid>")]
+        with patch.object(Snapshot, "parse", side_effect=AssertionError("unexpected body read")):
+            data = correspondence("Jana Nowaka", limit=1)
+        self.assertEqual(data["status"], "choose_contact")
+        self.assertEqual(data["candidates"], ["a@example.invalid", "b@example.invalid"])
+        self.assertEqual(data["candidate_count"], 2)
+        self.assertIsNone(data["contact"])
+        self.assertEqual(data["timeline"], [])
+        self.assertNotIn("PRIVATE_SUBJECT", str(data))
+        chosen = correspondence(data["candidates"][0])
+        self.assertEqual(chosen["matched"], 2)
+        self.assertNotIn("b@example.invalid", str(chosen))
+
+    def test_sent_display_name_and_inbox_only_scope(self):
+        self.folders["Inbox"] = [mail(1, contact="someone@jan.nowak.example.invalid")]
+        self.folders["Sent"] = [
+            mail(2, sent=True, contact='"Nowak, Jan" <out@example.invalid>'),
+            mail(3, sent=True, contact="Jan Nowak <multi@example.invalid>, b@example.invalid"),
+            mail(4, sent=True, contact="Jan Nowak <cc@example.invalid>", extra={"Cc":"b@example.invalid"}),
+            mail(5, sent=True, contact="Jan Nowak <bcc@example.invalid>", extra={"Bcc":"c@example.invalid"}),
+        ]
+        with patch.object(Snapshot, "parse", side_effect=AssertionError()):
+            self.assertEqual(correspondence("Janem Nowakiem", include_sent=False)["status"], "not_found")
+        self.assertEqual(self.visits, [("Inbox", 100)])
+        data = correspondence("Janem Nowakiem")
+        self.assertEqual(data["contact"], "out@example.invalid")
+        self.assertEqual([row["direction"] for row in data["timeline"]], ["outgoing"])
+        self.assertEqual(correspondence("cc@example.invalid")["matched"], 0)
+
+    def test_contact_filters_and_address_components(self):
+        self.folders["Inbox"] = [mail(1, "Projekt", contact="jan.nowak@example.invalid"),
+                                 mail(2, "Inne", contact="Jan Nowak <other@example.invalid>"),
+                                 mail(3, "Projekt", contact="guest+jan.nowak@example.invalid"),
+                                 mail(4, "Projekt", contact="Janina Nowak <third@example.invalid>"),
+                                 mail(5, "Projekt", contact="Jan Nowak <bulk@example.invalid>",
+                                      extra={"List-ID":"list"}),
+                                 mail(6, "Projekt", contact="Jan Nowak <old@example.invalid>", hours=73)]
+        data = correspondence("Jana Nowaka", subject="Projekt", date_from="2026-12-08", include_sent=False)
+        self.assertEqual((data["status"], data["matched"], data["contact"]),
+                         ("ok", 1, "jan.nowak@example.invalid"))
+        with patch.object(Snapshot, "parse", side_effect=AssertionError()):
+            self.assertEqual(correspondence("example", include_sent=False)["status"], "not_found")
+
+    def test_ambiguous_name_capped_independently_of_timeline(self):
+        self.folders["Inbox"] = [mail(i, contact=f"Jan Nowak <p{i}@example.invalid>") for i in range(12)]
+        with patch.object(Snapshot, "parse", side_effect=AssertionError()):
+            result = correspondence("Nowak", include_sent=False)
+        self.assertEqual(result["candidate_count"], 12)
+        self.assertEqual(len(result["candidates"]), 10)
 
     def test_morning_follow_up_three_days_no_scheduler(self):
         self.folders["Inbox"] = [mail(1, "Alert bezpieczeństwa"), mail(2, parent=8)]

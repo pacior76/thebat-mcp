@@ -66,7 +66,7 @@ pomiń `--other-inbox`.
 | Pokaż ostatnie maile lub znajdź faktury z tygodnia | `search_messages`, `smart_search`, opcjonalnie `search_other_inbox` |
 | Przeczytaj wybraną wiadomość i sprawdź, czy wygląda na próbę oszustwa | `read_message`, `check_message_safety` |
 | Pokaż poranny raport i wątki bez odpowiedzi od trzech dni | `mail_briefing` z `mode="morning"` |
-| Podsumuj rozmowę z jedną osobą lub wypisz sprawy z wybranych maili | `summarize_correspondence`, `list_mail_tasks` |
+| Podsumuj rozmowę z Anną Nowak lub wypisz sprawy z wybranych maili | `summarize_correspondence`, `list_mail_tasks` |
 | Znajdź pliki, największe maile i duplikaty | `list_attachments`, `find_large_messages`, `find_duplicates` |
 | Wyświetl listę PDF, odczytaj stronę lub zapisz wskazany plik | `list_pdf_attachments`, `read_pdf_attachment`, `save_pdf_attachment` |
 | Przygotuj wpis do kalendarza | `prepare_calendar_event`, `confirm_calendar_event` |
@@ -77,7 +77,11 @@ pomiń `--other-inbox`.
 
 Przeglądy działają na żądanie, bez harmonogramu. Domyślny przegląd plików obejmuje
 100 ostatnich Odebranych, maksymalny 500. Raport obejmuje do 500 Odebranych i 100
-Wysłanych. Podsumowanie rozmowy wymaga dokładnego adresu i może objąć Wysłane.
+Wysłanych. Podsumowanie rozmowy przyjmuje imię, nazwisko lub pełny adres.
+Rozpoznaje typowe polskie odmiany i zapis bez polskich znaków. W wybranym zakresie
+łączy Odebrane od wskazanej osoby z bezpośrednimi wiadomościami wysłanymi do niej.
+Przy kilku pasujących adresach pokazuje do dziesięciu opcji przed odczytem treści.
+Możesz ograniczyć podsumowanie do Odebranych.
 Wyniki są ograniczone zakresem eksportu. Daty wysłania są interpretowane w strefie
 Europe/Warsaw. Duplikaty rozpoznawane są po SHA-256 całych rekordów lub zawartości plików.
 Przy analizie wielu wiadomości MIME limit wynosi 32 MiB na wiadomość i 192 MiB na folder.

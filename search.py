@@ -70,6 +70,37 @@ def fold_polish(text: str) -> str:
     return "".join(c for c in text if not combining(c))
 
 
+def name_matches(query: str, label: str) -> bool:
+    """Porównaj całe wyrazy w dowolnej kolejności, także w typowych polskich przypadkach."""
+    wanted = re.findall(r"[^\W_]+", fold_polish(query))
+    available = set(re.findall(r"[^\W_]+", fold_polish(label)))
+    for word in wanted:
+        forms = {word}
+        if word in ("prof", "profesora", "profesor"):
+            forms.update(("prof", "profesor"))
+        elif word.endswith("iej"):
+            forms.add(word[:-3] + "a")
+        elif word.endswith("ej"):
+            forms.add(word[:-2] + "a")
+        elif word.endswith("iego"):
+            forms.add(word[:-3])
+        elif word.endswith("ego"):
+            forms.add(word[:-3] + "y")
+        elif len(word) >= 5 and word.endswith("em"):
+            forms.add(word[:-2])
+            if word.endswith("kiem"):
+                forms.add(word[:-3])
+        elif len(word) >= 5 and word.endswith(("im", "ym")):
+            forms.add(word[:-1])
+        elif len(word) >= 3 and word.endswith("a"):
+            forms.add(word[:-1])
+        elif len(word) >= 3 and word.endswith(("y", "i", "e")):
+            forms.add(word[:-1] + "a")
+        if forms.isdisjoint(available):
+            return False
+    return bool(wanted)
+
+
 @dataclass(frozen=True, slots=True)
 class Header:
     subject: str
