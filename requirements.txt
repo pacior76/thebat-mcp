@@ -1,0 +1,4 @@
+mcp==1.30.0
+tzdata==2026.6
+pypdf==6.21.4
+pywin32==312; sys_platform == "win32"
